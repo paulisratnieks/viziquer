@@ -82,10 +82,19 @@ function encodeQuery2(q) {
 //   return regexp.test(s);
 // }
 
+// FROM and FROM NAMED are not allowed in a subquery, so a wrapped query moves
+// them to the outer query.
+const DATASET_CLAUSE = /\bFROM\s+(?:NAMED\s+)?(?:<[^<>\s]*>|[\w-]*:[\w.-]*)/gi;
+
 function buildEnhancedQuery(originalQuery, fragmentToFind, fragmentToInsert, fragmentToAdd) {
   const index_of_first_occurence = originalQuery.search(new RegExp(fragmentToFind, 'i'));
   if (index_of_first_occurence !== -1) {
-    return originalQuery.substr(0, index_of_first_occurence) + fragmentToInsert + originalQuery.substr(index_of_first_occurence) + fragmentToAdd;
+    const head = originalQuery.substr(0, index_of_first_occurence);
+    const body = originalQuery.substr(index_of_first_occurence);
+    const dataset = body.match(DATASET_CLAUSE) ?? [];
+    const outer = dataset.length === 0 ? fragmentToInsert
+      : fragmentToInsert.replace(/WHERE\s*\{/i, `${dataset.join(' ')} WHERE {`);
+    return head + outer + body.replace(DATASET_CLAUSE, '') + fragmentToAdd;
   }
   // console.error('No SELECT in the query');
   throw new Error('No SELECT in the query');
@@ -715,6 +724,9 @@ Meteor.methods({
             throw new Error(sparql_log_entry.error_message);
           }
 
+        } else {
+          // Without a row count the query must not run unlimited.
+          throw new Error(`The row count query failed: HTTP ${countResponse.status}`);
         }
       } catch (ex) {
         // ERROR - pass the original SPARQL to the server
